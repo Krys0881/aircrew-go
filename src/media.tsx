@@ -1,5 +1,6 @@
+import { useEffect } from 'react'
 import { Capacitor } from '@capacitor/core'
-type Any = Record<string, any>
+import { download, openFile, useFile, wasWanted, zoomed, type Any } from './core'
 
 export type FileState = { id: number; size: number; got: number; done: boolean; path?: string; busy?: boolean }
 export type Media =
@@ -7,6 +8,7 @@ export type Media =
   | { kind: 'sticker'; fileId: number; emoji: string; w: number; h: number }
   | { kind: 'animation'; fileId: number; w: number; h: number }
   | { kind: 'audio'; fileId: number; name: string; mime: string; voice: boolean }
+  | { kind: 'video'; fileId: number; name: string; mime: string; w: number; h: number; thumb?: string }
   | { kind: 'file'; fileId: number; name: string; mime: string }
 
 export function fileStateOf(f: Any | undefined): FileState | undefined {
@@ -40,7 +42,8 @@ export function mediaOf(c: Any): { media?: Media; files: Any[] } {
     case 'messageDocument':
       return { media: { kind: 'file', fileId: c.document.document.id, name: c.document.file_name || 'File', mime: c.document.mime_type || '' }, files: [c.document.document] }
     case 'messageVideo':
-      return { media: { kind: 'file', fileId: c.video.video.id, name: c.video.file_name || 'Video.mp4', mime: c.video.mime_type || 'video/mp4' }, files: [c.video.video] }
+      return { media: { kind: 'video', fileId: c.video.video.id, name: c.video.file_name || 'Video.mp4', mime: c.video.mime_type || 'video/mp4', w: c.video.width, h: c.video.height,
+        thumb: c.video.minithumbnail?.data ? `data:image/jpeg;base64,${c.video.minithumbnail.data}` : undefined }, files: [c.video.video] }
     default:
       return { files: [] }
   }
@@ -72,16 +75,16 @@ function icon(m: { name: string; mime: string }): string {
   return '📎'
 }
 
-export function MediaView({ media, f, onDownload, onOpen, onZoom }: {
-  media: Media; f?: FileState; onDownload: () => void; onOpen: (path: string, mime: string, apk: boolean) => void; onZoom: (src: string) => void
-}) {
+export function MediaView({ media }: { media: Media }) {
+  const f = useFile(media.fileId)
+  useEffect(() => { if (!wasWanted(media.fileId) && autoDownload(media, f)) download(media.fileId, media.kind === 'photo' ? 8 : 4) }, [media.fileId, f?.done])
   const src = f?.done && f.path ? Capacitor.convertFileSrc(f.path) : undefined
   const pct = f && f.size ? Math.min(100, Math.round((f.got / f.size) * 100)) : 0
   switch (media.kind) {
     case 'photo': {
       const ratio = media.w && media.h ? media.w / media.h : 1.5
       return (
-        <div className="go-photo" style={{ aspectRatio: String(ratio) }} onClick={() => src && onZoom(src)}>
+        <div className="go-photo" style={{ aspectRatio: String(ratio) }} onClick={() => src && zoomed.set(src)}>
           {src ? <img src={src} alt="" /> : media.thumb ? <img className="blur" src={media.thumb} alt="" /> : null}
         </div>)
     }
@@ -95,13 +98,19 @@ export function MediaView({ media, f, onDownload, onOpen, onZoom }: {
           {src ? <audio className="attach-audio" controls src={src} /> : <div className="attach-loading">loading {media.voice ? 'voice message' : 'audio'}… {pct ? `${pct}%` : ''}</div>}
           {!media.voice && <div className="attach-row"><div className="attach-meta"><span className="attach-name">{media.name}</span></div></div>}
         </div>)
+    case 'video':
+      return src ? <video className="go-gif" src={src} controls playsInline preload="metadata" /> : (
+        <div className="go-photo" style={{ aspectRatio: String(media.w && media.h ? media.w / media.h : 1.6) }} onClick={() => download(media.fileId)}>
+          {media.thumb && <img className="blur" src={media.thumb} alt="" />}
+          <span className="go-play">{f?.busy ? `${pct}%` : `▶ ${fmtSize(f?.size ?? 0)}`}</span>
+        </div>)
     case 'file': {
       const apk = isApk(media)
       const sub = f?.done ? `${fmtSize(f.size)} · ${apk ? 'tap to install' : 'tap to open'}`
         : f?.busy || (f && f.got > 0) ? `downloading… ${pct}%` : `${fmtSize(f?.size ?? 0)} · tap to download`
       return (
         <div className={`attach file${apk ? ' apk' : ''}`}>
-          <button className="attach-open" onClick={() => (f?.done && f.path ? onOpen(f.path, media.mime, apk) : onDownload())}>
+          <button className="attach-open" onClick={() => (f?.done && f.path ? void openFile(f.path, media.mime, apk) : download(media.fileId))}>
             <span className="attach-icon">{icon(media)}</span>
             <span className="attach-meta">
               <span className="attach-name">{media.name}</span>

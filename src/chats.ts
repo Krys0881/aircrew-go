@@ -4,7 +4,7 @@ export type Kind = 'self' | 'bot' | 'private' | 'group' | 'channel'
 export type ChatRow = {
   id: number; title: string; kind: Kind; userId?: number; ownedBot: boolean
   order: bigint; pinned: boolean; unread: number; markedUnread: boolean; muted: boolean
-  lastText: string; lastOut: boolean; lastDate: number; lastMsgId?: number; photoFileId?: number; photoPath?: string
+  lastText: string; lastOut: boolean; lastDate: number; lastMsgId?: number; lastReadId: number; photoFileId?: number; photoPath?: string
 }
 
 export function previewOf(content: Any | undefined): string {
@@ -75,7 +75,7 @@ export class ChatStore {
         const r: ChatRow = {
           id: c.id, title: c.title ?? '', userId: ty === 'chatTypePrivate' ? c.type.user_id : undefined,
           kind: ty === 'chatTypePrivate' ? 'private' : ty === 'chatTypeSupergroup' && c.type.is_channel ? 'channel' : 'group',
-          ownedBot: false, order: 0n, pinned: false, unread: c.unread_count ?? 0, markedUnread: !!c.is_marked_as_unread,
+          ownedBot: false, order: 0n, pinned: false, unread: c.unread_count ?? 0, lastReadId: c.last_read_inbox_message_id ?? 0, markedUnread: !!c.is_marked_as_unread,
           muted: (c.notification_settings?.mute_for ?? 0) > 0, lastText: '', lastOut: false, lastDate: 0,
           photoFileId: c.photo?.small?.id,
           photoPath: c.photo?.small?.local?.is_downloading_completed ? c.photo.small.local.path : undefined,
@@ -99,7 +99,7 @@ export class ChatStore {
         r.lastText = previewOf(u.new_content).replace(/\s+/g, ' ').trim(); break
       }
       case 'updateChatPosition': { const r = this.rows.get(u.chat_id); if (r) this.applyPositions(r, [u.position]); break }
-      case 'updateChatReadInbox': { const r = this.rows.get(u.chat_id); if (r) r.unread = u.unread_count ?? 0; break }
+      case 'updateChatReadInbox': { const r = this.rows.get(u.chat_id); if (r) { r.unread = u.unread_count ?? 0; r.lastReadId = u.last_read_inbox_message_id ?? r.lastReadId } break }
       case 'updateChatIsMarkedAsUnread': { const r = this.rows.get(u.chat_id); if (r) r.markedUnread = !!u.is_marked_as_unread; break }
       case 'updateChatNotificationSettings': {
         const r = this.rows.get(u.chat_id); if (r) r.muted = (u.notification_settings?.mute_for ?? 0) > 0; break

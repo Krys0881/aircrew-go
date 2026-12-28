@@ -4,17 +4,31 @@ import { registerPlugin } from '@capacitor/core'
 import { diag } from './diag'
 
 type TdObj = { '@type': string; [k: string]: unknown }
+export type Picked = { path: string; name: string; mime: string; size: number }
+export type NotifyState = { on: boolean; scope: 'asks' | 'crew' | 'all'; allowed: boolean; battery: boolean }
+type Handle = Promise<{ remove: () => void }>
 interface TdJsonPlugin {
-  create(o?: { fresh?: boolean }): Promise<{ clientId: number; filesDir: string; cacheDir: string; reused?: boolean }>
+  create(o?: { fresh?: boolean; params?: string }): Promise<{ clientId: number; filesDir: string; cacheDir: string; reused?: boolean; connection?: string }>
   send(o: { clientId: number; json: string }): Promise<void>
   execute(o: { json: string }): Promise<{ json: string | null }>
   openFile(o: { path: string; mime?: string }): Promise<{ needsPermission?: boolean }>
-  addListener(ev: 'td', cb: (e: { json: string }) => void): Promise<{ remove: () => void }>
-  addListener(ev: 'net', cb: (e: { line: string }) => void): Promise<{ remove: () => void }>
+  openUrl(o: { url: string }): Promise<void>
   keyboard(): Promise<{ hardware: boolean }>
-  addListener(ev: 'keyboard', cb: (e: { hardware: boolean }) => void): Promise<{ remove: () => void }>
+  pick(o: { kind: 'media' | 'file' | 'camera' }): Promise<{ files: Picked[] }>
+  recordStart(): Promise<void>
+  recordStop(o: { cancel?: boolean }): Promise<{ path?: string; duration?: number }>
+  notifyGet(): Promise<NotifyState>
+  notifySet(o: { on: boolean; scope?: string }): Promise<NotifyState>
+  notifySettings(): Promise<void>
+  batteryAsk(): Promise<NotifyState>
+  addListener(ev: 'td', cb: (e: { json: string }) => void): Handle
+  addListener(ev: 'net', cb: (e: { line: string }) => void): Handle
+  addListener(ev: 'keyboard', cb: (e: { hardware: boolean }) => void): Handle
+  addListener(ev: 'open', cb: (e: { chatId: number; messageId: number }) => void): Handle
+  addListener(ev: 'share', cb: (e: { text: string; files: Picked[] }) => void): Handle
 }
-export const TdJson = registerPlugin<TdJsonPlugin>('TdJson')
+// `web`: only for scripts/preview.mjs, which plays the Android side in a desktop browser
+export const TdJson = registerPlugin<TdJsonPlugin>('TdJson', { web: () => (window as unknown as { __goWeb: TdJsonPlugin }).__goWeb })
 
 export class TdClient {
   private seq = 0
@@ -24,17 +38,19 @@ export class TdClient {
   readonly filesDir: string
   /** true when the native side handed back the process' existing TDLib client (JS/WebView restarted). */
   readonly reused: boolean
-  private constructor(id: number, filesDir: string, reused: boolean) { this.id = id; this.filesDir = filesDir; this.reused = reused }
+  /** the connection state at the moment of attaching (a reused client doesn't repeat it) */
+  readonly connection: string
+  private constructor(id: number, filesDir: string, reused: boolean, connection: string) {
+    this.id = id; this.filesDir = filesDir; this.reused = reused; this.connection = connection
+  }
 
-  static async create(fresh = false): Promise<TdClient> {
-    await TdJson.execute({ json: JSON.stringify({ '@type': 'setLogVerbosityLevel', new_verbosity_level: 1 }) })
-    const { clientId, filesDir, reused } = await TdJson.create({ fresh })
-    const c = new TdClient(clientId, filesDir, !!reused)
+  /** params = setTdlibParameters without the folders. The native side answers TDLib with them, also without a page. */
+  static async create(params: TdObj): Promise<TdClient> {
+    const { clientId, filesDir, reused, connection } = await TdJson.create({ params: JSON.stringify(params) })
+    const c = new TdClient(clientId, filesDir, !!reused, connection ?? '')
     await TdJson.addListener('td', (e) => c.dispatch(e.json))
     await TdJson.addListener('net', (e) => diag(e.line))      // native network watch (0.5.4)
     diag(`td: client ${clientId} ${reused ? 'REUSED (JS restarted, TDLib kept)' : 'new'}`)
-    // TDLib only starts emitting updates for a client after its first request.
-    void c.invoke({ '@type': 'getOption', name: 'version' }).catch(() => undefined)
     return c
   }
 
