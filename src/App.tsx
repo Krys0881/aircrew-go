@@ -18,7 +18,7 @@ import 'katex/dist/katex.min.css'
 import '@aircrew/styles.css'   // the Mac app's own stylesheet — one design for both apps
 import './app.css'
 
-const APP_VERSION = '0.6.0'
+const APP_VERSION = '0.6.1'
 type Auth = 'loading' | 'phone' | 'code' | 'password' | 'ready' | 'other'
 /** the open chat; `n` makes opening the same chat at another message start afresh */
 type Open = { chat: ChatRow; n: number; target?: Target; seed?: Seed }
@@ -57,6 +57,8 @@ export default function App() {
   const notice = toastText.use()
   const zoom = zoomed.use()
   const hiddenAt = useRef(0)
+  const authKnown = useRef('')                                         // the last login state heard from TDLib
+  const [slow, setSlow] = useState(false)
   const wanted = useRef<{ chatId: number; messageId: number } | null>(null)   // tapped a notification before the chats were there
 
   const setScope = (s: Scope) => { if (s !== 'waiting') localStorage.setItem('ago.scope', s); setScopeState(s); if (s === 'waiting') void scanCrew(60_000) }
@@ -96,10 +98,16 @@ export default function App() {
         crewUpdate(u)
         emitUpdate(u)
       })
-      // A reused TDLib client (page restarted, or the background service was first) won't repeat its login state.
-      if (c.reused) invoke<Any>({ '@type': 'getAuthorizationState' }, 10000).then(onAuth).catch((e) => diag(`auth: getAuthorizationState failed: ${errText(e)}`))
+      // A reused TDLib client (page restarted, or the background service was first) won't repeat its login state: ask,
+      // and keep asking until the app knows where it stands (0.6.1).
+      for (let i = 0; alive && !authKnown.current; i++) {
+        await invoke<Any>({ '@type': 'getAuthorizationState' }, 4000).then(onAuth).catch((e) => diag(`auth: getAuthorizationState failed: ${errText(e)}`))
+        if (authKnown.current) break
+        await new Promise((ok) => window.setTimeout(ok, i < 5 ? 400 : 3000))
+      }
     })().catch((e) => setErr(errText(e)))
-    return () => { alive = false }
+    const late = window.setTimeout(() => { if (!authKnown.current) { diag('app: still starting after 10 s'); setSlow(true) } }, 10_000)
+    return () => { alive = false; window.clearTimeout(late) }
   }, [])
   useEffect(() => chats.onChange(() => {
     setRows(chats.sorted())
@@ -114,6 +122,9 @@ export default function App() {
   }), [])
 
   function onAuth(s: Any) {
+    const same = authKnown.current === s['@type']
+    if (s['@type'] !== 'authorizationStateWaitTdlibParameters') authKnown.current = s['@type']
+    if (same && s['@type'] === 'authorizationStateReady') return       // told twice: once by the update, once by the answer
     diag(`auth: ${String(s['@type']).replace('authorizationState', '')}`)
     switch (s['@type']) {
       case 'authorizationStateClosed':     // client is gone for good — start a fresh one on the next page load
@@ -142,10 +153,11 @@ export default function App() {
     loading.current = true
     const me = await invoke<Any>({ '@type': 'getMe' }).catch(() => null)
     if (me) chats.myId = me.id
-    if (client()?.reused) {
-      // The list was already loaded for an earlier page, so TDLib won't stream updateNewChat again: rebuild it.
+    // A client that ran before this page won't stream updateNewChat again for what it already told: ask for those.
+    const fill = async () => {
+      if (!client()?.reused) return
       const r = await invoke<Any>({ '@type': 'getChats', chat_list: { '@type': 'chatListMain' }, limit: 500 }).catch(() => null)
-      const ids = (r?.chat_ids ?? []) as number[]
+      const ids = ((r?.chat_ids ?? []) as number[]).filter((id) => !chats.rows.has(id))
       await Promise.all(ids.map(async (id) => {
         const chat = await invoke<Any>({ '@type': 'getChat', chat_id: id }).catch(() => null); if (!chat) return
         if (chat.type?.['@type'] === 'chatTypePrivate') {
@@ -156,11 +168,13 @@ export default function App() {
       }))
       diag(`chats: rebuilt ${ids.length} from the reused client`)
     }
+    await fill()
     // TDLib streams updateNewChat for every chat it loads; loadChats returns 404 once all are in.
     for (let i = 0; i < 6; i++) {
       const ok = await invoke({ '@type': 'loadChats', chat_list: { '@type': 'chatListMain' }, limit: 100 }).then(() => true).catch(() => false)
       if (!ok) break
     }
+    await fill()
     setRows(chats.sorted())
     loading.current = false
     void loadLimits()
@@ -281,6 +295,8 @@ export default function App() {
         <input className="search" value={input} onChange={(e) => setInput(e.target.value)} type={auth === 'password' ? 'password' : 'text'}
           inputMode={auth === 'password' ? 'text' : 'tel'} autoFocus onKeyDown={(e) => e.key === 'Enter' && void submit()} />
         <button className="composer-send go-wide-btn" onClick={() => void submit()}>Continue</button></>}
+      {auth === 'loading' && slow && <><p className="go-hint">This takes longer than usual.</p>
+        <button className="composer-send go-wide-btn" onClick={() => location.reload()}>Try again</button></>}
       {err && <p className="go-err">{err}</p>}
     </div>)
 

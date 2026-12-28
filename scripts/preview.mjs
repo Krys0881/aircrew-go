@@ -41,7 +41,8 @@ await mkdir(out, { recursive: true })
 await td.login()
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
-export async function open({ width = 412, height = 900, touch = true, storage = {} } = {}) {
+/** early: Telegram is quicker than the page (a fast phone, already logged in): "ready" comes at the very start, once. */
+export async function open({ width = 412, height = 900, touch = true, storage = {}, early = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, hasTouch: touch, isMobile: touch, colorScheme: 'dark' })
   const page = await ctx.newPage()
   page.on('pageerror', (e) => console.log('PAGE ERROR', e.message))
@@ -52,23 +53,25 @@ export async function open({ width = 412, height = 900, touch = true, storage = 
   await page.exposeFunction('__goSend', async (json) => {
     const { '@extra': extra, ...req } = JSON.parse(json), name = req['@type']
     const answer = (o) => push(JSON.stringify({ ...o, '@extra': extra }))
-    if (name === 'getAuthorizationState') return answer({ '@type': 'authorizationStateReady' })
+    if (name === 'getAuthorizationState') return answer(early === 'deaf' ? { '@type': 'authorizationStateWaitTdlibParameters' } : { '@type': 'authorizationStateReady' })
     if (!READ.test(name)) { blocked.push(name); page.__blocked?.(req); return answer({ '@type': 'ok' }) }
     try { await answer(JSON.parse(fromTd(await td.invoke(rename(req, '@type', '_'))))) }
     catch (e) { await answer({ '@type': 'error', code: e.code ?? 500, message: e.message }) }
   })
-  await page.addInitScript((store) => {
+  await page.addInitScript(([store, early]) => {
     for (const [k, v] of Object.entries(store)) localStorage.setItem(k, v)
     const subs = {}; let n = { on: false, scope: 'crew', allowed: true, battery: false }
     window.__goPush = (ev, d) => { for (const cb of subs[ev] ?? []) cb(d) }
     const none = async () => undefined
-    window.__goWeb = { create: async () => ({ clientId: 1, filesDir: '/x', cacheDir: '/x', reused: true, connection: 'connectionStateReady' }), send: async (o) => { void window.__goSend(o.json) },
+    window.__goWeb = { create: async () => {
+      if (early) window.__goPush('td', { json: JSON.stringify({ '@type': 'updateAuthorizationState', authorization_state: { '@type': 'authorizationStateReady' }, '@client_id': 1 }) })
+      return { clientId: 1, filesDir: '/x', cacheDir: '/x', reused: true, connection: 'connectionStateReady' } }, send: async (o) => { void window.__goSend(o.json) },
       execute: async () => ({ json: null }), openFile: async () => ({}), openUrl: none, keyboard: async () => ({ hardware: false }), pick: async () => ({ files: window.__goPick ?? [] }),
       recordStart: none, recordStop: async () => ({}), notifyGet: async () => n, notifySet: async (o) => (n = { ...n, ...o }), notifySettings: none, batteryAsk: async () => (n = { ...n, battery: true }),
       addListener: async (ev, cb) => { (subs[ev] ??= []).push(cb); return { remove: async () => { subs[ev] = subs[ev].filter((x) => x !== cb) } } } }
-  }, { 'ago.notifyAsked': '1', ...storage })
+  }, [{ 'ago.notifyAsked': '1', ...storage }, early])
   await page.goto(`http://127.0.0.1:${web.address().port}/`)
-  await page.waitForSelector('.chatlist .row', { timeout: 30000 })
+  await page.waitForSelector('.chatlist .row', { timeout: early ? 8000 : 30000 })
   return { page, shot: (name) => page.screenshot({ path: path.join(out, name + '.png') }), push: (o) => push(JSON.stringify(o)) }
 }
 try {

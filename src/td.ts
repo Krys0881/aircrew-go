@@ -34,6 +34,8 @@ export class TdClient {
   private seq = 0
   private pending = new Map<string, { res: (v: TdObj) => void; rej: (e: TdObj) => void }>()
   private updateCbs: Array<(u: TdObj) => void> = []
+  /** updates that came before the first on('update') */
+  private held: TdObj[] | null = []
   readonly id: number
   readonly filesDir: string
   /** true when the native side handed back the process' existing TDLib client (JS/WebView restarted). */
@@ -46,10 +48,15 @@ export class TdClient {
 
   /** params = setTdlibParameters without the folders. The native side answers TDLib with them, also without a page. */
   static async create(params: TdObj): Promise<TdClient> {
-    const { clientId, filesDir, reused, connection } = await TdJson.create({ params: JSON.stringify(params) })
-    const c = new TdClient(clientId, filesDir, !!reused, connection ?? '')
-    await TdJson.addListener('td', (e) => c.dispatch(e.json))
+    // Listen FIRST (0.6.1): TDLib talks the moment it is started. In 0.6.0 the first events, sometimes even "you are
+    // logged in", arrived before anyone listened, and the app stayed at "Starting…".
+    let c: TdClient | undefined
+    const early: string[] = []
+    await TdJson.addListener('td', (e) => { if (c) c.dispatch(e.json); else early.push(e.json) })
     await TdJson.addListener('net', (e) => diag(e.line))      // native network watch (0.5.4)
+    const { clientId, filesDir, reused, connection } = await TdJson.create({ params: JSON.stringify(params) })
+    c = new TdClient(clientId, filesDir, !!reused, connection ?? '')
+    for (const json of early) c.dispatch(json)
     diag(`td: client ${clientId} ${reused ? 'REUSED (JS restarted, TDLib kept)' : 'new'}`)
     return c
   }
@@ -66,7 +73,8 @@ export class TdClient {
       else p.res(o)
       return
     }
-    for (const cb of this.updateCbs) cb(o)
+    if (this.held) this.held.push(o)
+    else for (const cb of this.updateCbs) cb(o)
   }
 
   /** timeoutMs > 0: reject (and forget the request) if TDLib doesn't answer in time — so the UI can never
@@ -93,5 +101,7 @@ export class TdClient {
 
   on(_ev: 'update', cb: (u: TdObj) => void): void {
     this.updateCbs.push(cb)
+    const first = this.held; this.held = null
+    for (const u of first ?? []) cb(u)
   }
 }
