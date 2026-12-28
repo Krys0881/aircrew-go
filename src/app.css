@@ -20,7 +20,7 @@ button { font: inherit; }
 .go-list .toolbar { border-bottom: none; }
 .go-list .search { width: 100%; }
 .go-list .row { padding: 11px 14px; }
-.go-list .row:active { background: var(--bg-row); }
+.go-list .row:not(.active):active { background: var(--bg-row); }
 .go-list .avatar { flex-basis: 46px; width: 46px; height: 46px; font-size: 16px; }
 .go-list .title { font-size: 16px; }
 .go-list .line2 { font-size: 14px; }
