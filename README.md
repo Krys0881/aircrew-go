@@ -2,7 +2,22 @@
 
 Crew-first Android client: Capacitor 8 + React, Telegram via TDLib (JSON interface over JNI),
 messages rendered by the **Mac app's own renderer and stylesheet** (imported from `../ai-gram/src/renderer`
-through the `@aircrew` Vite alias — this repo expects `ai-gram` checked out next to it).
+through the `@aircrew` Vite alias — this repo expects `ai-gram` checked out next to it). Two more aliases: `@aircrew-shared`
+(message formats, text splitting) and `@aircrew-crew` (the Mac app's tracker: who works on what, what waits for me).
+
+## How it fits together (0.6.0)
+- **Android side** (`android/app/src/main/java/chat/aircrew/go/`): `TdCore` = the one TDLib client of the process, with or
+  without a page; `Notifier` = Android notifications from TDLib's notification list; `KeepAliveService` + `BootReceiver` =
+  the connection while the app is closed (only when notifications are switched on); `ActionReceiver` = the buttons on a
+  notification; `TdJsonPlugin` = the bridge to the page (files, camera, voice, share, settings).
+- **Page** (`src/`): `App` (login, connection, forward/share), `ChatList` (tabs All / My crew / Waiting, search), `Conversation`
+  (paging, reading place, search), `Composer` + `sending`, `Waiting` + `crew`, `Settings`, `core` (requests, files, Back button).
+
+## Tests
+- **Looks and scrolling, with real chats, read-only**: `npx vite build && node scripts/preview.mjs <folder> [scenario.mjs]`
+  (uses the Mac app's session on this Mac: quit Aircrew first; everything that would write is stopped and listed).
+- **Android side, no login needed, emulator only**: `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`, then see the
+  header of `NotifierTest.java`. Always `adb -s emulator-5554`: a real phone may be plugged in.
 
 ## Build (macOS)
 Prereqs (free): `brew install openjdk@17 openjdk@21 cmake gperf` + `brew install --cask android-commandlinetools`;

@@ -22,6 +22,7 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.Person;
 import androidx.core.app.RemoteInput;
+import androidx.core.graphics.drawable.IconCompat;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -133,7 +134,7 @@ final class Notifier {
             if (m.optBoolean("is_outgoing")) continue;
             String text = textOf(m.optJSONObject("content"));
             boolean mine = owned.contains(chat), silent = n.optBoolean("is_silent");
-            boolean ask = mine && text.startsWith(ASK_MARK) && m.has("reply_markup");
+            boolean ask = mine && text.startsWith(ASK_MARK) && !m.isNull("reply_markup");
             if (ask) { ask(c, chat, n.getInt("id"), m, text, silent); continue; }
             String scope = scope(c);
             if (scope.equals("asks") || (scope.equals("crew") && !mine)) continue;
@@ -148,7 +149,7 @@ final class Notifier {
 
     /** A request whose buttons are gone is settled (answered on another device, or in words). */
     static synchronized void edited(JSONObject u) {
-        if (u.has("reply_markup")) return;
+        if (!u.isNull("reply_markup")) return;
         long id = u.optLong("message_id"), chat = u.optLong("chat_id");
         Integer hit = null;
         for (Map.Entry<Integer, Ask> e : asks.entrySet()) if (e.getValue().messageId == id && e.getValue().chatId == chat) hit = e.getKey();
@@ -234,7 +235,8 @@ final class Notifier {
         LinkedHashMap<Integer, Line> all = lines.get(chat);
         String tag = "chat:" + chat;
         if (all == null || all.isEmpty()) { lines.remove(chat); NotificationManagerCompat.from(c).cancel(tag, 1); return; }
-        Person agent = new Person.Builder().setName(name(chat)).setKey(tag).build();
+        Bitmap face = avatar(photos.get(chat));
+        Person agent = new Person.Builder().setName(name(chat)).setKey(tag).setIcon(face == null ? null : IconCompat.createWithBitmap(face)).build();
         NotificationCompat.MessagingStyle style = new NotificationCompat.MessagingStyle(new Person.Builder().setName("You").build());
         int skip = all.size() - MAX_LINES, i = 0; Line last = null;
         for (Line l : all.values()) { last = l; if (i++ >= skip) style.addMessage(l.text, l.when, agent); }
