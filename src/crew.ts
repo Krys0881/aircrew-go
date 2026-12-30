@@ -37,14 +37,37 @@ export async function scanCrew(maxAgeMs = 0) {
     const msgs = (recent?.messages ?? []) as Any[]
     if (!msgs.length) continue
     tracker.scannedRecent(String(r.id), msgs.map(tracked))
-    const found = await invoke<Any>({ '@type': 'searchChatMessages', chat_id: r.id, query: 'Needs your', from_message_id: 0, offset: 0, limit: 50,
-      sender_id: { '@type': 'messageSenderUser', user_id: r.userId } }, 20000).catch(() => null)
-    if (!found?.messages) continue
-    const known = new Map([...(found.messages as Any[]), ...msgs].map((m) => [m.id, tracked(m)]))
-    tracker.scannedAsks(String(r.id), [...known.values()].filter((m) => m.buttons && parseAsk(m.text)))
+    await scanAsks(r.id)
   }
   const s = tracker.snapshot()
   diag(`crew: ${mine.length} agents, ${s.work.length} working, ${s.asks.length} waiting for me`)
+}
+
+/**
+ * Every open request of a chat, however old (same as scanAsks in the Mac app's client.ts). Found by the 🙋 each card
+ * starts with: with a sender_id the search finds NOTHING in a private chat, and "Needs your" is in too many messages.
+ */
+async function scanAsks(chatId: number) {
+  const found: Any[] = []
+  for (let page = 0, from = 0; page < 4; page++) {
+    const res = await invoke<Any>({ '@type': 'searchChatMessages', chat_id: chatId, query: '🙋', from_message_id: from, offset: 0, limit: 100 }, 20000).catch(() => null)
+    found.push(...((res?.messages ?? []) as Any[]))
+    from = res?.next_from_message_id ?? 0
+    if (!from) break
+  }
+  // the ones we know but did not find: look at the messages themselves
+  const have = new Set(found.map((m) => String(m.id)))
+  const missed = tracker.asksOf(String(chatId)).map((a) => a.messageId).filter((id) => !have.has(id))
+  let gone: string[] = []
+  if (missed.length) {
+    const res = await invoke<Any>({ '@type': 'getMessages', chat_id: chatId, message_ids: missed.map(Number) }, 20000).catch(() => null)
+    if (res?.messages) {
+      const there = (res.messages as Array<Any | null>).filter((m): m is Any => !!m)
+      found.push(...there)
+      gone = missed.filter((id) => !there.some((m) => String(m.id) === id))
+    }
+  }
+  tracker.scannedAsks(String(chatId), found.map(tracked).filter((m) => parseAsk(m.text) || missed.includes(m.id)), gone)
 }
 
 export function useNow(everyMs = 10_000): number {

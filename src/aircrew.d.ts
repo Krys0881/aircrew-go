@@ -54,7 +54,8 @@ declare module '@aircrew-crew' {
     buttons(chatId: string, id: string, buttons: MessageButton[][] | undefined): void
     deleted(chatId: string, ids: string[]): void
     scannedRecent(chatId: string, messages: TrackedMessage[]): void
-    scannedAsks(chatId: string, messages: TrackedMessage[]): void
+    scannedAsks(chatId: string, messages: TrackedMessage[], gone?: string[]): void
+    asksOf(chatId: string): CrewAsk[]
     snapshot(): CrewStatus
   }
 }
