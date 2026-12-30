@@ -20,7 +20,7 @@ import 'katex/dist/katex.min.css'
 import '@aircrew/styles.css'   // the Mac app's own stylesheet — one design for both apps
 import './app.css'
 
-const APP_VERSION = '0.7.0'
+const APP_VERSION = '0.7.1'
 type Auth = 'loading' | 'phone' | 'code' | 'password' | 'ready' | 'other'
 /** the open chat; `n` makes opening the same chat at another message start afresh */
 type Open = { chat: ChatRow; n: number; target?: Target; seed?: Seed }

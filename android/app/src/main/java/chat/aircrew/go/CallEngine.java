@@ -25,11 +25,13 @@ final class CallEngine implements SpeechGate.Out {
         void text(String text);
         /** sentence n; pcm is turned into a voice message on the way */
         void voice(int n, short[] pcm, String caption);
+        /** this will probably be sent in a moment: make the file and start the upload (null = no, he goes on talking) */
+        default void prepare(short[] pcm) {}
         void fetch(int fileId);
         /** take back what this phone wrote (nobody picked up) */
         void takeBack();
     }
-    enum Tone { RING, HEARD, WAIT, ERROR, END }
+    enum Tone { RING, WAIT, ERROR, END }
     interface Audio {
         void open(CallEngine call);
         void close();
@@ -40,6 +42,8 @@ final class CallEngine implements SpeechGate.Out {
         void tone(Tone t);
         /** true = he wears it or it is the car: hardly any echo */
         boolean headset();
+        /** Bluetooth: every voice sounds different through it */
+        default boolean bluetooth() { return false; }
     }
     interface Watcher {
         void changed(JSONObject state);
@@ -117,6 +121,8 @@ final class CallEngine implements SpeechGate.Out {
 
     // ---- the microphone (called on its own thread) --------------------------------------------------------------------
     @Override public void started() { post(() -> { if (ended || muted || hold) return; hearing = true; note = ""; next(); }); }
+    @Override public void pausing(short[] pcm) { post(() -> { if (!ended && !muted && !hold && hearing) line.prepare(pcm); }); }
+    @Override public void goesOn() { post(() -> line.prepare(null)); }
     @Override public void dropped() { post(() -> { hearing = false; next(); }); }
     @Override public void ended(short[] pcm, int ms, int sure) {
         post(() -> {
@@ -126,13 +132,16 @@ final class CallEngine implements SpeechGate.Out {
             Answer a = answers.get(t);
             // what he interrupted, so that the agent knows what he heard, and can tell an echo of its own voice
             int part = a == null ? 0 : playing == t || (a.skipped && !a.parts.isEmpty()) ? a.next : a.over() ? 0 : a.next - 1;
+            // he went on before the answer to his last words was heard: "cut=t.0"
+            boolean unheard = t > 0 && part == 0 && (a == null || (!a.over() && a.next == 1));
             int n = ++sent;
             if (playing == t) cuts.add(n);
             sentAt.put(n, now());
             news = now();
             heard = saying = "";
-            audio.tone(Tone.HEARD);
-            line.voice(n, pcm, "📞 " + id + " " + n + " ms=" + ms + " p=" + sure + (part > 0 ? " cut=" + t + "." + part : ""));
+            // no sound here: he found the beep annoying (0.7.1). The screen says "Thinking…"
+            line.voice(n, pcm, "📞 " + id + " " + n + " ms=" + ms + " p=" + sure + (audio.bluetooth() ? " mic=bt" : "")
+                + (part > 0 || unheard ? " cut=" + t + "." + part : ""));
             next();
         });
     }

@@ -1,6 +1,7 @@
 package chat.aircrew.go;
 
 import android.content.Context;
+import android.os.SystemClock;
 import java.io.File;
 import java.io.IOException;
 import java.util.HashMap;
@@ -30,6 +31,7 @@ final class CallLine implements CallEngine.Line {
     private CallEngine call;
     private final Map<Long, Integer> underway = new HashMap<>();     // message on its way -> sentence (0 = start, -1 = end)
     private final Set<Long> mine = new HashSet<>();
+    private volatile long said, asked;                               // when the last sentence ended, when the last part was asked for
     private final Set<Integer> wanted = new HashSet<>(), fetched = new HashSet<>();
 
     CallLine(Context c, long chat, String id) { this.c = c; this.chat = chat; this.id = id; }
@@ -45,12 +47,34 @@ final class CallLine implements CallEngine.Line {
     @Override public void text(String text) {
         send(text.startsWith("/call start") ? 0 : -1, () -> new JSONObject().put("@type", "inputMessageText").put("text", formatted(text)));
     }
-    @Override public void voice(int n, short[] pcm, String caption) {
+    /** The sentence that is ready before we know that it is one (only the worker thread looks at these). */
+    private short[] readyPcm; private File ready;
+
+    /** He paused: write the file and let Telegram have it already. If he said no more, only the message itself is missing (0.7.1). */
+    @Override public void prepare(short[] pcm) {
         work.execute(() -> {
-            File d = new File(c.getCacheDir(), "outgoing"); d.mkdirs();         // tidied up after three days, like all that is sent
-            File f = new File(d, System.currentTimeMillis() + "_call.ogg");
-            try { OpusFile.write(f, pcm, SpeechDetector.RATE); }
-            catch (IOException e) { TdCore.log("call: " + e.getMessage()); call.lost(n); return; }
+            ready = null; readyPcm = null;                           // what was already on its way is a few KB: leave it
+            if (pcm == null) return;
+            try { File f = file(pcm); ready = f; readyPcm = pcm; }
+            catch (IOException e) { TdCore.log("call: " + e.getMessage()); return; }        // voice() tries again
+            String path = ready.getAbsolutePath();
+            ask(() -> new JSONObject().put("@type", "preliminaryUploadFile").put("file", new JSONObject().put("@type", "inputFileLocal").put("path", path))
+                .put("file_type", new JSONObject().put("@type", "fileTypeVoiceNote")).put("priority", 32).put("@extra", MINE + "early"));
+        });
+    }
+    private File file(short[] pcm) throws IOException {
+        File d = new File(c.getCacheDir(), "outgoing"); d.mkdirs();         // tidied up after three days, like all that is sent
+        File f = new File(d, System.currentTimeMillis() + "_call.ogg");
+        OpusFile.write(f, pcm, SpeechDetector.RATE);
+        return f;
+    }
+    @Override public void voice(int n, short[] pcm, String caption) {
+        said = SystemClock.elapsedRealtime();
+        work.execute(() -> {
+            File f;
+            if (ready != null && java.util.Arrays.equals(readyPcm, pcm)) f = ready;
+            else try { f = file(pcm); } catch (IOException e) { TdCore.log("call: " + e.getMessage()); call.lost(n); return; }
+            ready = null; readyPcm = null;
             int secs = Math.max(1, Math.round(pcm.length / (float) SpeechDetector.RATE));
             send(n, () -> new JSONObject().put("@type", "inputMessageVoiceNote").put("caption", formatted(caption))
                 .put("voice_note", new JSONObject().put("@type", "inputVoiceNote").put("duration", secs).put("waveform", "")
@@ -59,6 +83,7 @@ final class CallLine implements CallEngine.Line {
     }
     @Override public void fetch(int fileId) {
         synchronized (this) { wanted.add(fileId); fetched.add(fileId); }
+        asked = SystemClock.elapsedRealtime();
         ask(() -> new JSONObject().put("@type", "downloadFile").put("file_id", fileId).put("priority", 32).put("offset", 0).put("limit", 0)
             .put("synchronous", false).put("@extra", MINE + "file"));
     }
@@ -89,7 +114,10 @@ final class CallLine implements CallEngine.Line {
             case "updateNewMessage": message(u.getJSONObject("message")); break;
             case "updateFile": file(u.getJSONObject("file")); break;
             case "updateMessageSendSucceeded":
-                if (underway.remove(u.getLong("old_message_id")) != null) mine.add(u.getJSONObject("message").getLong("id"));
+                Integer sent = underway.remove(u.getLong("old_message_id"));
+                if (sent == null) break;
+                mine.add(u.getJSONObject("message").getLong("id"));
+                if (sent > 0) TdCore.log("call: sentence " + sent + " at Telegram after " + (SystemClock.elapsedRealtime() - said) + " ms");
                 break;
             case "updateMessageSendFailed": {
                 Integer n = underway.remove(u.getLong("old_message_id"));
@@ -112,6 +140,8 @@ final class CallLine implements CallEngine.Line {
             if (what.startsWith("sent:")) {
                 int n = Integer.parseInt(what.substring(5));
                 if (error) l.failed(n, r); else l.underway.put(r.getLong("id"), n);
+            } else if (what.equals("early")) {
+                if (error) TdCore.log("call: early upload: " + r.optString("message"));      // it goes with the message then
             } else if (what.equals("file")) { if (error) TdCore.log("call: download: " + r.optString("message")); else l.file(r); }
         }
     }
@@ -140,6 +170,7 @@ final class CallLine implements CallEngine.Line {
     private void file(JSONObject f) {
         JSONObject l = f.optJSONObject("local");
         if (l == null || !l.optBoolean("is_downloading_completed") || !wanted.remove(f.optInt("id"))) return;
+        TdCore.log("call: voice fetched in " + (SystemClock.elapsedRealtime() - asked) + " ms");
         call.file(f.optInt("id"), new File(l.optString("path")));
     }
 }

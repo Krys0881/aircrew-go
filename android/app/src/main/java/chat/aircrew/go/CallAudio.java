@@ -52,6 +52,7 @@ final class CallAudio implements CallEngine.Audio {
     private PowerManager.WakeLock dark;             // screen off at the ear
     private int route;                              // the device in use (AudioDeviceInfo id), 0 = Android decides
     private boolean headset, chosen;                // chosen = he picked it himself
+    private volatile boolean bluetooth, moved;      // moved = another microphone since the last look
 
     CallAudio(Context c, Handler h, Level level) { this.c = c; this.h = h; this.level = level; am = c.getSystemService(AudioManager.class); }
 
@@ -100,6 +101,7 @@ final class CallAudio implements CallEngine.Audio {
                     }
                     bad = 0;
                     int guard = call.guard();
+                    if (moved) { moved = false; gate.otherMicrophone(); }
                     if (guard == SpeechGate.CLOSED) gate.reset(); else gate.frame(f, voice.voice(f), guard);
                     loud = Math.max(loud, SpeechGate.loudness(f));
                     if (++n % 4 == 0) { level.now(guard == SpeechGate.CLOSED ? 0 : Math.max(0, Math.min(1, (loud + 55) / 40))); loud = -90; }
@@ -181,7 +183,6 @@ final class CallAudio implements CallEngine.Audio {
         double[][] notes;                           // { pitch, seconds, volume }
         switch (t) {
             case RING: notes = new double[][] { { 440, .35, .10 }, { 0, .12, 0 }, { 440, .35, .10 } }; break;
-            case HEARD: notes = new double[][] { { 880, .07, .10 } }; break;
             case WAIT: notes = new double[][] { { 660, .05, .05 }, { 0, .09, 0 }, { 660, .05, .05 } }; break;
             case ERROR: notes = new double[][] { { 330, .16, .14 }, { 0, .05, 0 }, { 262, .24, .14 } }; break;
             default: notes = new double[][] { { 587, .12, .12 }, { 0, .03, 0 }, { 392, .22, .12 } };
@@ -241,14 +242,17 @@ final class CallAudio implements CallEngine.Audio {
 
     private void use(AudioDeviceInfo d) {
         if (Build.VERSION.SDK_INT < 31) { headset = false; am.setSpeakerphoneOn(route != 1); return; }
-        if (d == null) { route = 0; headset = false; return; }
+        if (d == null) { route = 0; headset = bluetooth = false; return; }
         if (!am.setCommunicationDevice(d)) TdCore.log("call: Android refused the sound route " + d.getType());
+        if (route != d.getId()) moved = true;
         route = d.getId();
         headset = WORN.contains(d.getType());
+        bluetooth = kind(d).equals("bluetooth");
         dark(d.getType() == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE);
         TdCore.log("call: sound through " + kind(d));
     }
     @Override public boolean headset() { return headset; }
+    @Override public boolean bluetooth() { return bluetooth; }
 
     void route(int id) {
         h.post(() -> {

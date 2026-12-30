@@ -40,12 +40,15 @@ public class CallTest {
         d.position(at + 8); d.asShortBuffer().get(s);
         return s;
     }
+    private static short[] early;
     private static List<String> cut(short[] s, int guard, List<short[]> keep) throws Exception {
         List<String> out = new ArrayList<>();
         SpeechGate g = new SpeechGate(new SpeechGate.Out() {
             @Override public void started() { out.add("start"); }
-            @Override public void ended(short[] pcm, int ms, int sure) { out.add("end " + pcm.length / 16 + " ms, voice " + ms + ", sure " + sure); if (keep != null) keep.add(pcm); }
+            @Override public void ended(short[] pcm, int ms, int sure) { assertTrue("made ready in time", java.util.Arrays.equals(early, pcm)); out.add("end " + pcm.length / 16 + " ms, voice " + ms + ", sure " + sure); if (keep != null) keep.add(pcm); }
             @Override public void dropped() { out.add("dropped"); }
+            @Override public void pausing(short[] pcm) { early = pcm; }
+            @Override public void goesOn() { early = null; }
         });
         Context c = InstrumentationRegistry.getInstrumentation().getTargetContext();
         long t = System.nanoTime(); int n = 0;
@@ -64,6 +67,23 @@ public class CallTest {
         assertEquals("three sentences, the noise is none: " + r, 3, said.size());
         assertTrue("short one, 0.4 s of voice: " + r, said.get(0).length / 16 > 700 && said.get(0).length / 16 < 2400);
         assertTrue("long one in one piece ~7 s: " + r, said.get(1).length / 16 > 6000 && said.get(1).length / 16 < 8200);
+    }
+    /** Others talk around him, further away: his sentence ends when he stops, and theirs are not sent. */
+    @Test public void peopleAroundHim() throws Exception {
+        short[] w = wav("talk.wav");
+        List<short[]> alone = new ArrayList<>(), crowd = new ArrayList<>(), later = new ArrayList<>();
+        cut(w, SpeechGate.FREE, alone);
+        short[] own = alone.get(1);                                      // ~7 s, spoken near the phone
+        short[] mix = new short[own.length * 3];
+        System.arraycopy(own, 0, mix, 0, own.length);                    // he speaks, then the others go on
+        for (int i = 0; i < mix.length; i++) mix[i] = (short) Math.max(-32768, Math.min(32767, mix[i] + own[(i + 30000) % own.length] / 10));
+        List<String> r = cut(mix, SpeechGate.FREE, crowd);
+        assertEquals("one sentence, his: " + r, 1, crowd.size());
+        assertTrue("and it ended when he stopped: " + r, crowd.get(0).length < own.length + 16000);
+        // ten times quieter from the start = he speaks softly, nobody else was heard before: that is him
+        for (int i = 0; i < w.length; i++) w[i] /= 10;
+        cut(w, SpeechGate.FREE, later);
+        assertEquals(3, later.size());
     }
     @Test public void whileTheAgentSpeaksItTakesMore() throws Exception {
         assertTrue(cut(wav("talk.wav"), SpeechGate.SPEAKER, null).contains("start"));
@@ -168,7 +188,7 @@ public class CallTest {
         played(); assertEquals("listening", now());
     }
     @Test public void heGoesOnBeforeTheAnswer() {
-        pickUp(); say(); say(); assertEquals("say 📞 abc123 2 ms=900 p=95", last());
+        pickUp(); say(); say(); assertEquals("say 📞 abc123 2 ms=900 p=95 cut=1.0", last());
         agent(1, 1, "Late."); assertEquals("thinking", now());
         agent(2, 1, "Both."); assertEquals("play 2.1", last());
     }
