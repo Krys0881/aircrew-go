@@ -28,6 +28,9 @@ final class TdCore {
     private static volatile String connection = "";
     private static final List<String> waiting = new ArrayList<>();   // requests to send once TDLib is ready
 
+    /** tests only: gets what would go to Telegram */
+    static volatile java.util.function.Consumer<String> wire;
+
     private TdCore() {}
 
     static Context app() { return app; }
@@ -36,6 +39,7 @@ final class TdCore {
     static synchronized int client() { return clientId; }
 
     static void attach(TdJsonPlugin p) { page = p; }
+    static TdJsonPlugin page() { return page; }
     static void detach(TdJsonPlugin p) { if (page == p) page = null; }
 
     /** Start TDLib if it isn't running. Returns true when an already running client is reused. */
@@ -68,6 +72,8 @@ final class TdCore {
 
     /** Send now, or as soon as TDLib is logged in and running (a notification button can wake a dead process). */
     static void sendWhenReady(String json) {
+        java.util.function.Consumer<String> w = wire;
+        if (w != null) { w.accept(json); return; }
         synchronized (waiting) {
             if (!ready) { waiting.add(json); return; }
         }
@@ -113,13 +119,18 @@ final class TdCore {
             case "updateNewChat": Notifier.chat(new JSONObject(s).getJSONObject("chat")); return false;
             case "updateChatTitle": { JSONObject u = new JSONObject(s); Notifier.title(u.getLong("chat_id"), u.optString("title")); return false; }
             case "updateChatPhoto": { JSONObject u = new JSONObject(s); Notifier.photo(u.getLong("chat_id"), u.optJSONObject("photo")); return false; }
-            case "updateFile": if (s.contains("\"is_downloading_completed\":true")) Notifier.file(new JSONObject(s).getJSONObject("file")); return false;
+            case "updateFile":
+                if (s.contains("\"is_downloading_completed\":true")) { JSONObject u = new JSONObject(s); Notifier.file(u.getJSONObject("file")); CallLine.update(u); }
+                return false;
+            case "updateNewMessage": case "updateMessageSendSucceeded": case "updateMessageSendFailed":
+                if (CallLine.active()) CallLine.update(new JSONObject(s));
+                return false;
             case "updateUser": if (s.contains("\"userTypeBot\"")) Notifier.bot(new JSONObject(s).getJSONObject("user")); return false;
             case "updateNotificationGroup": Notifier.group(new JSONObject(s)); return false;
             case "updateMessageEdited": Notifier.edited(new JSONObject(s)); return false;
             default:
                 if (!s.contains("\"@extra\":\"native:")) return false;
-                Notifier.answer(new JSONObject(s));
+                if (s.contains("\"@extra\":\"native:call:")) CallLine.answer(new JSONObject(s)); else Notifier.answer(new JSONObject(s));
                 return true;
         }
     }
@@ -137,6 +148,7 @@ final class TdCore {
 
     /** One line for the diagnostics log of the page (no message text, ever). */
     static void log(String line) {
+        android.util.Log.i("AircrewGo", line);
         TdJsonPlugin p = page;
         if (p != null) p.line(line);
     }

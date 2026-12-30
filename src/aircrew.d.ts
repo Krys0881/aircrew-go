@@ -33,6 +33,7 @@ declare module '@aircrew-shared/crewStatus' {
   export function fmtMinutes(min: number): string
   export function fmtAge(seconds: number): string
   export const STALE_AFTER_MS: number
+  export function isCallTraffic(text: string): boolean
 }
 declare module '@aircrew-crew' {
   export interface MessageButton { text: string; kind: string; data?: string }

@@ -6,6 +6,12 @@ import { diag } from './diag'
 type TdObj = { '@type': string; [k: string]: unknown }
 export type Picked = { path: string; name: string; mime: string; size: number }
 export type NotifyState = { on: boolean; scope: 'asks' | 'crew' | 'all'; allowed: boolean; battery: boolean }
+/** a running phone call, as Android tells it (CallEngine.snapshot) */
+export type CallState = {
+  id: string; chatId: number; name: string; state: 'ringing' | 'listening' | 'hearing' | 'thinking' | 'speaking' | 'hold' | 'ended'
+  since: number; heard: string; saying: string; note: string; muted: boolean; tapOnly: boolean
+  routes: Array<{ id: number; kind: 'speaker' | 'ear' | 'bluetooth' | 'headset'; name: string; on: boolean }>
+}
 type Handle = Promise<{ remove: () => void }>
 interface TdJsonPlugin {
   create(o?: { fresh?: boolean; params?: string }): Promise<{ clientId: number; filesDir: string; cacheDir: string; reused?: boolean; connection?: string }>
@@ -21,6 +27,11 @@ interface TdJsonPlugin {
   notifySet(o: { on: boolean; scope?: string }): Promise<NotifyState>
   notifySettings(): Promise<void>
   batteryAsk(): Promise<NotifyState>
+  callStart(o: { chatId: number; name: string }): Promise<void>
+  callDo(o: { what: string; id?: number }): Promise<void>
+  callState(): Promise<{ call?: CallState }>
+  addListener(ev: 'call', cb: (e: { call: CallState }) => void): Handle
+  addListener(ev: 'callLevel', cb: (e: { v: number }) => void): Handle
   addListener(ev: 'td', cb: (e: { json: string }) => void): Handle
   addListener(ev: 'net', cb: (e: { line: string }) => void): Handle
   addListener(ev: 'keyboard', cb: (e: { hardware: boolean }) => void): Handle

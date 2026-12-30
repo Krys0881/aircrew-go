@@ -43,6 +43,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.drinkless.tdlib.JsonClient;
+import org.json.JSONObject;
 
 /**
  * The page's bridge to TDLib and Android. TDLib itself lives in TdCore (one client per process, since 0.6.0 also
@@ -387,6 +388,53 @@ public class TdJsonPlugin extends Plugin {
         }
         return out;
     }
+
+    // ---- 0.7.0: a phone call with an agent (CallService) ---------------------------------------------------------------
+    /** { chatId, name } */
+    @PluginMethod
+    public void callStart(PluginCall call) {
+        if (Build.VERSION.SDK_INT < 29) { call.reject("Calls need Android 10 or newer"); return; }
+        if (getPermissionState("mic") != PermissionState.GRANTED) { requestPermissionForAlias("mic", call, "callMicAsked"); return; }
+        beginCall(call);
+    }
+    @PermissionCallback
+    private void callMicAsked(PluginCall call) {
+        if (getPermissionState("mic") == PermissionState.GRANTED) beginCall(call);
+        else call.reject("Allow the microphone for Aircrew Go to call");
+    }
+    private void beginCall(PluginCall call) {
+        long chat = call.getData().optLong("chatId");       // getLong() misses numbers that fit into an int
+        if (chat == 0) { call.reject("chatId is required"); return; }
+        stopRecorder(true);
+        try { CallService.begin(getContext(), chat, call.getString("name", "")); call.resolve(); }
+        catch (RuntimeException e) { call.reject("Android refused the call: " + e.getClass().getSimpleName()); }
+    }
+    /** { what: 'end' | 'mute' | 'unmute' | 'interrupt' | 'resume' | 'route', id } */
+    @PluginMethod
+    public void callDo(PluginCall call) {
+        CallEngine e = CallService.call();
+        String what = call.getString("what", "");
+        if (e != null) switch (what == null ? "" : what) {
+            case "end": e.hangUp(); break;
+            case "mute": e.mute(true); break;
+            case "unmute": e.mute(false); break;
+            case "interrupt": e.interrupt(); break;
+            case "resume": CallService.resume(); break;
+            case "route": CallService.route(call.getInt("id", 0)); break;
+            default: call.reject("unknown: " + what); return;
+        }
+        call.resolve();
+    }
+    /** { state } of the running call, or nothing */
+    @PluginMethod
+    public void callState(PluginCall call) {
+        JSObject r = new JSObject();
+        JSONObject s = CallService.state();
+        if (s != null) r.put("call", s);
+        call.resolve(r);
+    }
+    void call(JSONObject s) { JSObject ev = new JSObject(); ev.put("call", s); notifyListeners("call", ev); }
+    void level(float v) { JSObject ev = new JSObject(); ev.put("v", Math.round(v * 100) / 100.0); notifyListeners("callLevel", ev); }
 
     // ---- 0.6.0: voice messages (Ogg/Opus, what Telegram wants) ------------------------------------------------------
     private MediaRecorder recorder;

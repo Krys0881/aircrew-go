@@ -3,7 +3,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent a
 import { MessageMarkdown } from '@aircrew/components/MessageMarkdown'
 import { InboxIcon, XIcon } from '@aircrew/components/icons'
 import { clearSearchHighlight, highlightSearchIn, revealRange, snippetParts } from '@aircrew/lib/searchHighlight'
-import { parseWorking } from '@aircrew-shared/crewStatus'
+import { isCallTraffic, parseWorking } from '@aircrew-shared/crewStatus'
 import { chats, connection, errText, invoke, openUrl, pressButton, quietly, swallowClick, toast, useBack, useUpdates, type Any } from './core'
 import { buttonsOf, contentOf, msgOf, sendErrOf, snippetOf, type Btn, type Msg } from './messages'
 import type { ChatRow } from './chats'
@@ -13,6 +13,8 @@ import { MediaView } from './media'
 import { Composer, type ComposerApi } from './Composer'
 import { WorkBar } from './Waiting'
 import { crew } from './crew'
+import { startCall, useCallable } from './call'
+import { PhoneIcon } from './CallScreen'
 import { diag } from './diag'
 
 /** where to open: at a message (from a request, a search result, a notification), maybe replying to it */
@@ -67,6 +69,7 @@ export function Conversation({ chat, wide, listHidden, onClose, onToggleList, on
   const conn = connection.use()
   const waiting = crew.use().asks.filter((a) => a.chatId !== String(chat.id)).length
   const live = useRef(true)
+  const callable = useCallable(chat)
 
   // ---- scrolling: stay at the end while I am there, never move while I read --------------------------------------
   const box = useRef<HTMLDivElement | null>(null)
@@ -260,9 +263,10 @@ export function Conversation({ chat, wide, listHidden, onClose, onToggleList, on
     switch (u['@type']) {
       case 'updateNewMessage': {
         const nm = msgOf(u.message, chat)
-        if (nm.out && !winRef.current.atEnd) { void toEnd(); return }
-        if (nm.out) atBottom.current = true
-        if (!nm.out && !atBottom.current && !parseWorking(nm.plain)) setFresh((n) => n + 1)
+        const talk = isCallTraffic(nm.plain)                          // a phone call goes on: nothing to see here
+        if (nm.out && !talk && !winRef.current.atEnd) { void toEnd(); return }
+        if (nm.out && !talk) atBottom.current = true
+        if (!nm.out && !atBottom.current && !parseWorking(nm.plain) && !talk) setFresh((n) => n + 1)
         if (!winRef.current.atEnd) return
         setWin((w) => (w.msgs.some((x) => x.id === nm.id) ? w : { ...w, msgs: [...w.msgs, nm] }))
         if (atBottom.current) markRead([nm])
@@ -322,6 +326,7 @@ export function Conversation({ chat, wide, listHidden, onClose, onToggleList, on
   useBack(search, () => setSearch(false))
   useBack(!!replyTo, () => setReplyTo(null))
 
+  const shown = win.msgs.filter((m) => !isCallTraffic(m.plain))
   return (
     <div className="conversation go-conv">
       <div className="conv-head">
@@ -335,17 +340,18 @@ export function Conversation({ chat, wide, listHidden, onClose, onToggleList, on
         <Avatar row={chat} size={28} />
         <span className="conv-title">{chat.title}</span>
         {waiting > 0 && (!wide || listHidden) && <button className="go-waitchip" onClick={onWaiting} aria-label={`${waiting} waiting for you`}><InboxIcon size={15} />{waiting}</button>}
+        {callable && <button className="go-icon-btn go-head-search" onClick={() => void startCall(chat)} aria-label={`Call ${chat.title}`}><PhoneIcon size={18} /></button>}
         <button className="go-icon-btn go-head-search" onClick={() => setSearch((s) => !s)} aria-label="Search in this chat"><SearchIcon /></button>
       </div>
       {conn && <div className="go-conn">{conn}</div>}
       {search && <ChatSearch chat={chat} onClose={() => setSearch(false)} onPick={(id, query) => { setSearch(false); void jump(id, { query }) }} />}
       <div className="conv-scroll" ref={box} onScroll={onScroll} onPointerDown={() => { pin.current = null }} onWheel={() => { pin.current = null }}>
         <div className="go-msgs" ref={inner}>
-          {!win.msgs.length && loaded && <div className="empty">No messages yet</div>}
-          {win.msgs.map((m, i) => {
+          {!shown.length && loaded && <div className="empty">No messages yet</div>}
+          {shown.map((m, i) => {
             const t = m.replyTo === undefined ? undefined : win.msgs.find((x) => x.id === m.replyTo)
             const q = m.replyTo === undefined ? undefined : t ? { author: t.author, text: snippetOf(t) } : quoted[m.replyTo]
-            const prev = win.msgs[i - 1]
+            const prev = shown[i - 1]
             return <div key={m.id} className="go-slot">
               {(!prev || dayOf(prev.date) !== dayOf(m.date)) && <div className="go-day"><span>{fmtDay(m.date)}</span></div>}
               {firstUnread === m.id && <div className="go-new"><span>New</span></div>}

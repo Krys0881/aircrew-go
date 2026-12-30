@@ -41,7 +41,7 @@ import org.json.JSONObject;
  * Yes / Reply / Not now, and progress chatter never pings. The buttons only work on an unlocked phone.
  */
 final class Notifier {
-    static final String CH_ASKS = "asks", CH_MESSAGES = "messages", CH_SERVICE = "service";
+    static final String CH_ASKS = "asks", CH_MESSAGES = "messages", CH_SERVICE = "service", CH_CALL = "call";
     static final String REPLY_KEY = "reply";
     private static final String ASK_MARK = "🙋 Needs your ";
     private static final String[] CHATTER = { "⏳ working…", "⚡ side", "🧠 how I got there", "💡" };
@@ -90,7 +90,10 @@ final class Notifier {
         NotificationChannel s = new NotificationChannel(CH_SERVICE, "Connection", NotificationManager.IMPORTANCE_MIN);
         s.setDescription("Keeps Aircrew Go connected while it is closed");
         s.setShowBadge(false);
-        nm.createNotificationChannel(a); nm.createNotificationChannel(m); nm.createNotificationChannel(s);
+        NotificationChannel k = new NotificationChannel(CH_CALL, "Calls", NotificationManager.IMPORTANCE_DEFAULT);
+        k.setDescription("While you are on the phone with an agent");
+        k.setSound(null, null);
+        nm.createNotificationChannel(a); nm.createNotificationChannel(m); nm.createNotificationChannel(s); nm.createNotificationChannel(k);
     }
 
     // ---- what TDLib tells about chats -----------------------------------------------------------------------------
@@ -133,6 +136,7 @@ final class Notifier {
             JSONObject m = type.getJSONObject("message");
             if (m.optBoolean("is_outgoing")) continue;
             String text = textOf(m.optJSONObject("content"));
+            if (CallLine.TRAFFIC.matcher(captionOf(m.optJSONObject("content"))).find()) continue;     // a call going on, maybe on another phone
             boolean mine = owned.contains(chat), silent = n.optBoolean("is_silent");
             boolean ask = mine && text.startsWith(ASK_MARK) && !m.isNull("reply_markup");
             if (ask) { ask(c, chat, n.getInt("id"), m, text, silent); continue; }
@@ -169,10 +173,13 @@ final class Notifier {
         return false;
     }
 
+    private static String captionOf(JSONObject c) {
+        JSONObject t = c == null ? null : c.optJSONObject("text"); if (t == null && c != null) t = c.optJSONObject("caption");
+        return t == null ? "" : t.optString("text").trim();
+    }
     static String textOf(JSONObject c) {
         if (c == null) return "New message";
-        JSONObject t = c.optJSONObject("text"); if (t == null) t = c.optJSONObject("caption");
-        String s = t == null ? "" : t.optString("text").trim();
+        String s = captionOf(c);
         String label;
         switch (c.optString("@type")) {
             case "messageText": return s.isEmpty() ? "New message" : s;
@@ -189,6 +196,12 @@ final class Notifier {
     private static String name(long chat) { String t = titles.get(chat); return t == null || t.isEmpty() ? "Aircrew Go" : t; }
     /** "Leon - The Vanguard" → "Leon" */
     private static String shortName(long chat) { String t = name(chat); int i = t.indexOf(" - "); return i > 0 ? t.substring(0, i) : t; }
+    /** the agent as Android's call notification shows it */
+    static synchronized Person person(long chat, String name) {
+        Bitmap face = avatar(photos.get(chat));
+        return new Person.Builder().setName(name.isEmpty() ? shortName(chat) : name).setImportant(true)
+            .setIcon(face == null ? null : IconCompat.createWithBitmap(face)).build();
+    }
     static String tag(long chat, long message) { return "ask:" + chat + ":" + message; }
 
     private static void ask(Context c, long chat, int id, JSONObject m, String text, boolean silent) throws JSONException {

@@ -1,4 +1,5 @@
 // Live chat-list store fed by TDLib updates (updateNewChat, updateChatLastMessage, updateChatPosition, …).
+import { isCallTraffic } from '@aircrew-shared/crewStatus'
 type Any = Record<string, any>
 export type Kind = 'self' | 'bot' | 'private' | 'group' | 'channel'
 export type ChatRow = {
@@ -58,7 +59,7 @@ export class ChatStore {
   }
   private applyLast(r: ChatRow, m: Any | undefined) {
     if (!m) return
-    r.lastText = previewOf(m.content).replace(/\s+/g, ' ').trim()
+    r.lastText = isCallTraffic(m.content?.text?.text ?? m.content?.caption?.text ?? '') ? '📞 On the phone' : previewOf(m.content).replace(/\s+/g, ' ').trim()
     r.lastOut = !!m.is_outgoing; r.lastDate = m.date ?? 0; r.lastMsgId = m.id
   }
   handle(u: Any): void {

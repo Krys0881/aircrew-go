@@ -67,7 +67,7 @@ export async function open({ width = 412, height = 900, touch = true, storage = 
       if (early) window.__goPush('td', { json: JSON.stringify({ '@type': 'updateAuthorizationState', authorization_state: { '@type': 'authorizationStateReady' }, '@client_id': 1 }) })
       return { clientId: 1, filesDir: '/x', cacheDir: '/x', reused: true, connection: 'connectionStateReady' } }, send: async (o) => { void window.__goSend(o.json) },
       execute: async () => ({ json: null }), openFile: async () => ({}), openUrl: none, keyboard: async () => ({ hardware: false }), pick: async () => ({ files: window.__goPick ?? [] }),
-      recordStart: none, recordStop: async () => ({}), notifyGet: async () => n, notifySet: async (o) => (n = { ...n, ...o }), notifySettings: none, batteryAsk: async () => (n = { ...n, battery: true }),
+      recordStart: none, recordStop: async () => ({}), notifyGet: async () => n, notifySet: async (o) => (n = { ...n, ...o }), callStart: async (o) => { window.__goCalled = o }, callDo: async (o) => { (window.__goDid ??= []).push(o.what) }, callState: async () => ({}), notifySettings: none, batteryAsk: async () => (n = { ...n, battery: true }),
       addListener: async (ev, cb) => { (subs[ev] ??= []).push(cb); return { remove: async () => { subs[ev] = subs[ev].filter((x) => x !== cb) } } } }
   }, [{ 'ago.notifyAsked': '1', ...storage }, early])
   await page.goto(`http://127.0.0.1:${web.address().port}/`)

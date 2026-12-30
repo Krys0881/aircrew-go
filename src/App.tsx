@@ -11,6 +11,8 @@ import { ChatList, ChatPicker, type Scope } from './ChatList'
 import { Conversation, type Seed, type Target } from './Conversation'
 import { Settings, applyTextSize, turnOn } from './Settings'
 import { loadLimits } from './sending'
+import { wireCalls } from './call'
+import { CallScreen } from './CallScreen'
 import type { Msg } from './messages'
 import { diag, diagText } from './diag'
 import { isPhysicalTypingKey } from './keys'
@@ -18,7 +20,7 @@ import 'katex/dist/katex.min.css'
 import '@aircrew/styles.css'   // the Mac app's own stylesheet — one design for both apps
 import './app.css'
 
-const APP_VERSION = '0.6.2'
+const APP_VERSION = '0.7.0'
 type Auth = 'loading' | 'phone' | 'code' | 'password' | 'ready' | 'other'
 /** the open chat; `n` makes opening the same chat at another message start afresh */
 type Open = { chat: ChatRow; n: number; target?: Target; seed?: Seed }
@@ -255,6 +257,7 @@ export default function App() {
     document.addEventListener('keydown', onKey, true)
     return () => { for (const h of handles) void h.then((x) => x.remove()); document.removeEventListener('keydown', onKey, true) }
   }, [])
+  useEffect(() => wireCalls(), [])
   useBack(scope === 'waiting' && !(open && !wide), () => setScope('crew'))
   useBack(!!open, () => { if (wide && listHidden) toggleList(); else setOpen(null) })
   useBack(!!zoom, () => zoomed.set(null))
@@ -315,6 +318,7 @@ export default function App() {
   return <>
     {/* One tree for both screens: unfolding the phone keeps the open chat, its place, its attachments and the list's search. */}
     <div className={wide ? `split${listHidden && open ? ' hidden' : ''}` : 'go-single'}>{list}{(wide || open) && conv}</div>
+    <CallScreen onWaiting={showWaiting} />
     {zoom && <div className="go-zoom" onClick={() => zoomed.set(null)}><img src={zoom} alt="" /></div>}
     {settings && <Settings version={APP_VERSION} onClose={() => setSettings(false)} onSendLog={() => void sendDiag()} />}
     {forward && <ChatPicker title="Forward to…" detail={forward.m.plain || 'Message'} rows={rows} onPick={doForward} onClose={() => setForward(null)} />}
